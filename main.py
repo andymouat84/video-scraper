@@ -19,7 +19,7 @@ def download_video(url: str, output_dir: str = "downloads") -> str:
     """
     os.makedirs(output_dir, exist_ok=True)
 
-    ydl_opts = {
+    ydl_opts = { # type: ignore
         "format": "bestvideo+bestaudio/best",
         "merge_output_format": "mp4",
         "outtmpl": os.path.join(output_dir, "%(title).100B [%(id)s].%(ext)s"),
@@ -27,7 +27,7 @@ def download_video(url: str, output_dir: str = "downloads") -> str:
         "remote_components": ["ejs:github"],
     }
 
-    with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+    with yt_dlp.YoutubeDL(ydl_opts) as ydl: # type: ignore
         info = ydl.extract_info(url, download=True)
         filepath = ydl.prepare_filename(info)
         base, _ = os.path.splitext(filepath)
