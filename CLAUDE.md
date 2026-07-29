@@ -30,6 +30,8 @@ The script is a strict two-stage pipeline, and this separation is intentional â€
 
 `main()` parses args (positional URLs and/or `--file`) and loops over `process_url()`, catching per-URL exceptions so one bad URL doesn't abandon the rest of the batch. It prints a summary and exits 1 if any URL failed.
 
+`render_progress()` builds the batch progress bar, printed by `main()` as each video starts (and once at the end), only when there's more than one URL. Two things there are deliberate: it's ASCII rather than block characters, because redirected output on Windows can hit a cp1252 encode error on Unicode; and it's reprinted between items rather than held on one line with `\r`, because `yt-dlp` and `ffmpeg` write their own progress output while an item is running and would overwrite a pinned bar.
+
 The `MAX_WIDTH` / `MAX_HEIGHT` / `MAX_FPS` / `MAX_BITRATE_BPS` constants at the top of `main.py` are the single source of truth for the target spec â€” change them there, not per-call.
 
 ## Known constraints (don't "fix" these without reading the README first)

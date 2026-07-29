@@ -69,6 +69,17 @@ def read_url_file(path: str) -> list: # type: ignore
     return [line for line in lines if line and not line.startswith("#")] # type: ignore
 
 
+def render_progress(done: int, total: int, width: int = 30) -> str:
+    """
+    Render an overall batch progress bar, e.g. '[######------] 2/5 (40%)'.
+    Deliberately ASCII rather than block characters -- output may be piped
+    to a file, where a cp1252 console encoding would choke on Unicode.
+    """
+    filled = round(width * done / total) if total else width
+    pct = round(100 * done / total) if total else 100
+    return f"[{'#' * filled}{'-' * (width - filled)}] {done}/{total} ({pct}%)"
+
+
 def process_url(url: str) -> str:
     """
     Download a single URL and re-encode it to spec, then delete the raw
@@ -115,9 +126,17 @@ def main():
         parser.print_help()
         sys.exit(1)
 
+    total = len(urls) # type: ignore
+    batch = total > 1
     failures = []
+
+    # The bar is redrawn between items rather than pinned to the bottom of
+    # the terminal: yt-dlp and ffmpeg both write their own progress output
+    # while an item runs, and would scribble over a persistent line.
     for i, url in enumerate(urls, 1): # type: ignore
-        print(f"\n=== [{i}/{len(urls)}] {url} ===") # type: ignore
+        if batch:
+            print(f"\n{render_progress(i - 1, total)}  Starting {i}/{total}")
+        print(f"=== {url} ===")
         try:
             process_url(url)
         except Exception as e:
@@ -125,8 +144,10 @@ def main():
             print(f"FAILED: {url}\n  {e}")
             failures.append(url) # type: ignore
 
-    done = len(urls) - len(failures) # type: ignore
-    print(f"\nFinished: {done}/{len(urls)} succeeded.") # type: ignore
+    done = total - len(failures) # type: ignore
+    if batch:
+        print(f"\n{render_progress(total, total)}")
+    print(f"Finished: {done}/{total} succeeded.") # type: ignore
     if failures:
         print("Failed URLs:")
         for url in failures: # type: ignore

@@ -74,6 +74,15 @@ URLs in the file don't need quoting — the shell never sees them. You can combi
 
 If one URL fails (deleted video, extraction error, etc.) the run continues with the rest. At the end you get a summary of how many succeeded plus a list of the failures, and the script exits with status 1 if anything failed.
 
+An overall progress bar is printed as each video starts, so you can see how far through the batch you are:
+
+```text
+[####################----------] 2/3 (67%)  Starting 3/3
+=== https://www.youtube.com/watch?v=XXXXXXXX ===
+```
+
+It's redrawn between videos rather than pinned to the bottom of the terminal — `yt-dlp` and `ffmpeg` print their own per-file progress while a video is running, which would overwrite a fixed line. The bar is only shown when there's more than one URL.
+
 ### Output
 One file per video lands in a `downloads/` folder (created automatically next to the script):
 - `<name>_spec.mp4` — re-encoded to the target spec
