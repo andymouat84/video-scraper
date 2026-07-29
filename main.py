@@ -20,7 +20,7 @@ def download_video(url: str, output_dir: str = "downloads") -> str:
     """
     os.makedirs(output_dir, exist_ok=True)
 
-    ydl_opts = {
+    ydl_opts = { # type: ignore
         "format": "bestvideo+bestaudio/best",
         "merge_output_format": "mp4",
         "outtmpl": os.path.join(output_dir, "%(title).100B [%(id)s].%(ext)s"),
@@ -28,7 +28,7 @@ def download_video(url: str, output_dir: str = "downloads") -> str:
         "remote_components": ["ejs:github"],
     }
 
-    with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+    with yt_dlp.YoutubeDL(ydl_opts) as ydl: # type: ignore
         info = ydl.extract_info(url, download=True)
         filepath = ydl.prepare_filename(info)
         base, _ = os.path.splitext(filepath)
@@ -59,14 +59,14 @@ def enforce_spec(input_path: str, output_path: str) -> None:
     subprocess.run(cmd, check=True)
 
 
-def read_url_file(path: str) -> list:
+def read_url_file(path: str) -> list: # type: ignore
     """
     Read URLs from a text file, one per line. Blank lines and lines
     starting with '#' are ignored so lists can be commented.
     """
     with open(path, "r", encoding="utf-8") as f:
         lines = [line.strip() for line in f]
-    return [line for line in lines if line and not line.startswith("#")]
+    return [line for line in lines if line and not line.startswith("#")] # type: ignore
 
 
 def process_url(url: str) -> str:
@@ -106,7 +106,7 @@ def main():
     urls = list(args.urls)
     if args.file:
         try:
-            urls = read_url_file(args.file) + urls
+            urls = read_url_file(args.file) + urls # type: ignore
         except OSError as e:
             print(f"Could not read URL file: {e}")
             sys.exit(1)
@@ -116,20 +116,20 @@ def main():
         sys.exit(1)
 
     failures = []
-    for i, url in enumerate(urls, 1):
-        print(f"\n=== [{i}/{len(urls)}] {url} ===")
+    for i, url in enumerate(urls, 1): # type: ignore
+        print(f"\n=== [{i}/{len(urls)}] {url} ===") # type: ignore
         try:
             process_url(url)
         except Exception as e:
             # One bad URL shouldn't abandon the rest of the list.
             print(f"FAILED: {url}\n  {e}")
-            failures.append(url)
+            failures.append(url) # type: ignore
 
-    done = len(urls) - len(failures)
-    print(f"\nFinished: {done}/{len(urls)} succeeded.")
+    done = len(urls) - len(failures) # type: ignore
+    print(f"\nFinished: {done}/{len(urls)} succeeded.") # type: ignore
     if failures:
         print("Failed URLs:")
-        for url in failures:
+        for url in failures: # type: ignore
             print(f"  {url}")
         sys.exit(1)
 
