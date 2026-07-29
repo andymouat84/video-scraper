@@ -43,7 +43,7 @@ Deno is required because YouTube increasingly gates format extraction behind Jav
 ## Usage
 
 ```powershell
-python main.py "<video URL>"
+python main.py "<video URL>" ["<video URL>" ...]
 ```
 
 Examples:
@@ -56,10 +56,29 @@ python main.py "https://www.facebook.com/reel/XXXXXXXX"
 
 **Always quote the URL** — YouTube URLs often contain `&`, which your shell will otherwise interpret as "run in background," silently truncating the URL.
 
+### Batch downloads
+
+Put one URL per line in a text file and pass it with `-f` / `--file`:
+
+```powershell
+python main.py --file urls.txt
+```
+
+```text
+# urls.txt -- blank lines and lines starting with '#' are ignored
+https://www.youtube.com/watch?v=XXXXXXXX
+https://www.facebook.com/reel/XXXXXXXX
+```
+
+URLs in the file don't need quoting — the shell never sees them. You can combine `--file` with URLs on the command line; the file's URLs are processed first.
+
+If one URL fails (deleted video, extraction error, etc.) the run continues with the rest. At the end you get a summary of how many succeeded plus a list of the failures, and the script exits with status 1 if anything failed.
+
 ### Output
-Two files land in a `downloads/` folder (created automatically next to the script):
-- The raw downloaded file (whatever codec/resolution the source actually was)
-- `<name>_spec.mp4` — the version re-encoded to the target spec
+One file per video lands in a `downloads/` folder (created automatically next to the script):
+- `<name>_spec.mp4` — re-encoded to the target spec
+
+The raw download is deleted once the re-encode succeeds. If the re-encode fails, the raw file is left in place so you can inspect it.
 
 ---
 
