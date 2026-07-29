@@ -1,90 +1,128 @@
 # VideoScraper
 
-A Python script for downloading videos from YouTube and Facebook, and re-encoding them to a consistent spec: **MP4 / H.264, max 1920x1080, max 30fps, max 10 Mbps bitrate.**
+Downloads videos from YouTube and Facebook and re-encodes them to a consistent spec: **MP4 / H.264, max 1920x1080, max 30fps, max 10 Mbps bitrate.**
 
-The script works in two stages:
-1. **Download** — `yt-dlp` grabs the best available video+audio streams and merges them into an MP4.
-2. **Enforce spec** — `ffmpeg` re-encodes the downloaded file to guarantee the codec, resolution cap, frame rate cap, and bitrate cap, regardless of what the source actually was (portrait videos stay portrait, just scaled down proportionally).
+There are two ways to use it:
+
+- **The app** — a normal Windows program. Nothing to install, nothing to type. [Jump to instructions](#using-the-app).
+- **The command line** — for scripting and batch jobs. [Jump to instructions](#using-the-command-line).
 
 ---
 
-## Requirements
+## Using the app
+
+### 1. Get it
+
+Download **VideoScraper.exe** from the [Releases page](../../releases) and save it anywhere — your Desktop is fine. That single file *is* the whole program; there's no installer.
+
+### 2. Open it
+
+Double-click it.
+
+> **"Windows protected your PC"**
+> Windows shows this warning for any program it hasn't seen before. Click **More info**, then **Run anyway**. You only have to do this the first time.
+
+### 3. Use it
+
+1. Paste your video links into the big box — **one link per line**. (Or click **Load list from file...** to pull them from a text file.)
+2. Check the **Save videos to** folder, and change it if you'd like them somewhere else.
+3. Click **Download**.
+
+The bar shows how it's getting on, and the panel underneath keeps a running commentary. When it's finished it offers to open the folder for you.
+
+**The first time you click Download, it needs to fetch two helper programs** (about 150 MB) and will say so. That happens once — after that it goes straight to downloading.
+
+### Where the videos go
+
+By default: **Videos → VideoScraper** in your user folder. Each video is saved as a single `.mp4` file, already converted to spec.
+
+### If something goes wrong
+
+**One of my links didn't work.**
+The app carries on with the rest of the list and shows you which ones failed at the end. Usually it means the video is private, deleted, or region-locked — check that it plays in a normal browser.
+
+**It says it can't set up the helper programs.**
+It needs internet access the first time you use it. If you're on a work or school network, a firewall may be blocking the download.
+
+**A YouTube video won't download, but it plays fine in my browser.**
+YouTube changes how its site works fairly often, which breaks the downloader until it's updated. That fix needs a new version of the app — see [Keeping it working](#keeping-it-working) below.
+
+**My antivirus is suspicious of it.**
+Programs packaged this way are a common false positive, because the file unpacks itself when it runs. The [build workflow](.github/workflows/build-windows.yml) shows exactly how the file was produced from this source code.
+
+---
+
+## Using the command line
+
+Everything the app does is also available as a script.
+
+```powershell
+python main.py "<video URL>" ["<video URL>" ...]
+python main.py --file urls.txt
+python main.py --file urls.txt -o "C:\Videos"
+```
+
+Running `python main.py` with **no arguments opens the app window** instead.
+
+**Always quote URLs** — YouTube URLs often contain `&`, which your shell will otherwise interpret as "run in background," silently truncating the URL. URLs inside a `--file` list don't need quoting, since the shell never sees them.
+
+| Option | What it does |
+|---|---|
+| `-f`, `--file` | Read URLs from a text file, one per line. Blank lines and lines starting with `#` are ignored. |
+| `-o`, `--output-dir` | Where to save the videos (default: `downloads`). |
+| `--setup` | Download ffmpeg and Deno into the app's own folder, then exit. |
+
+A failed URL doesn't abandon the rest of the list: the run continues, prints a summary of what succeeded, lists the failures, and exits with status 1 if anything failed.
+
+### Output
+
+One file per video: `<name>_spec.mp4`, re-encoded to the target spec. The raw download is deleted once the re-encode succeeds — if the re-encode fails, it's left in place so you can inspect it.
+
+### Requirements
 
 | Tool | Purpose | Install |
 |---|---|---|
 | Python 3.9+ | Runs the script | Already installed if you're reading this |
-| `yt-dlp` | Downloads video/audio | `pip install yt-dlp` |
-| `ffmpeg` | Re-encodes to spec | See below |
-| Deno | Solves YouTube's JS challenges | `winget install DenoLand.Deno` |
+| `yt-dlp` | Downloads video/audio | `pip install -r requirements.txt` |
+| `ffmpeg` | Re-encodes to spec | `python main.py --setup`, or `winget install ffmpeg` |
+| Deno | Solves YouTube's JS challenges | `python main.py --setup`, or `winget install DenoLand.Deno` |
 
-### Installing ffmpeg (Windows)
-```powershell
-winget install ffmpeg
-```
-Then **open a new terminal window** — PATH changes don't apply to already-open ones.
+`--setup` puts both tools in the app's own folder (`%LOCALAPPDATA%\VideoScraper\bin`) and needs no admin rights. If you install them system-wide with `winget` instead, open a new terminal window afterward — PATH changes don't apply to already-open ones.
 
-Verify:
-```powershell
-ffmpeg -version
-```
-
-### Installing Deno (Windows)
-```powershell
-winget install DenoLand.Deno
-```
-Again, open a new terminal afterward and verify:
-```powershell
-deno --version
-```
 Deno is required because YouTube increasingly gates format extraction behind JavaScript challenges. Without it, some or all formats may fail to resolve.
 
 ---
 
-## Usage
+## Building the app
+
+The build runs on Windows and produces `dist\VideoScraper.exe`.
+
+**On GitHub** (no Windows machine needed): go to Actions → **Build Windows app** → **Run workflow**, then download the `VideoScraper-windows` artifact when it finishes. Pushing a `v*` tag builds it and attaches it to a release.
+
+**Locally**, on Windows:
+```powershell
+cd packaging
+.\build.ps1
+```
+
+ffmpeg and Deno are deliberately *not* bundled — they'd add roughly 150 MB to the file. The app fetches them on first run instead.
+
+### Keeping it working
+
+yt-dlp is baked into the executable, so when YouTube breaks it — which happens every few months — fixing it means publishing a new build:
 
 ```powershell
-python main.py "<video URL>" ["<video URL>" ...]
+python -m pip install -U yt-dlp   # refresh requirements.txt if you pin it
+git tag v1.0.1 && git push --tags # CI builds and attaches the new .exe
 ```
 
-Examples:
-```powershell
-python main.py "https://www.youtube.com/watch?v=XXXXXXXX"
-python main.py "https://youtu.be/XXXXXXXX?si=..."
-python main.py "https://www.facebook.com/watch/?v=XXXXXXXX"
-python main.py "https://www.facebook.com/reel/XXXXXXXX"
-```
-
-**Always quote the URL** — YouTube URLs often contain `&`, which your shell will otherwise interpret as "run in background," silently truncating the URL.
-
-### Batch downloads
-
-Put one URL per line in a text file and pass it with `-f` / `--file`:
-
-```powershell
-python main.py --file urls.txt
-```
-
-```text
-# urls.txt -- blank lines and lines starting with '#' are ignored
-https://www.youtube.com/watch?v=XXXXXXXX
-https://www.facebook.com/reel/XXXXXXXX
-```
-
-URLs in the file don't need quoting — the shell never sees them. You can combine `--file` with URLs on the command line; the file's URLs are processed first.
-
-If one URL fails (deleted video, extraction error, etc.) the run continues with the rest. At the end you get a summary of how many succeeded plus a list of the failures, and the script exits with status 1 if anything failed.
-
-### Output
-One file per video lands in a `downloads/` folder (created automatically next to the script):
-- `<name>_spec.mp4` — re-encoded to the target spec
-
-The raw download is deleted once the re-encode succeeds. If the re-encode fails, the raw file is left in place so you can inspect it.
+Command-line users don't have this problem; `python -m pip install -U yt-dlp` is enough.
 
 ---
 
 ## Configuration
 
-At the top of `main.py`:
+The target spec lives at the top of `videoscraper/core.py`:
 
 ```python
 MAX_WIDTH = 1920
@@ -93,25 +131,20 @@ MAX_FPS = 30
 MAX_BITRATE_BPS = 10_000_000  # 10 Mbps
 ```
 
-Adjust these to change the target spec.
-
-If a video requires you to be logged in (private/unlisted content), export cookies from your browser (e.g. via the "Get cookies.txt" extension) and uncomment/set this line in `ydl_opts`:
+If a video requires you to be logged in (private/unlisted content), export cookies from your browser (e.g. via the "Get cookies.txt" extension) and add this to `ydl_opts` in `videoscraper/core.py`:
 ```python
 "cookiefile": "cookies.txt",
 ```
 
 ---
 
-## Troubleshooting
+## Troubleshooting (command line)
 
 **`ModuleNotFoundError: No module named 'yt_dlp'`**
 `pip install` and the `python` command are pointing at different environments. Check with `where python` and `python -m pip show yt-dlp` — reinstall via the same interpreter if they don't match.
 
-**`ffmpeg is not installed` / merging error**
-ffmpeg isn't installed, or isn't on PATH. Reinstall (see above) and make sure you opened a fresh terminal afterward.
-
-**`yt-dlp: command not found` / not recognized**
-`pip install yt-dlp` installs a Python package, not a standalone CLI. Either run it as a module (`python -m yt_dlp ...`) or download the standalone `yt-dlp.exe` from the [GitHub releases page](https://github.com/yt-dlp/yt-dlp/releases).
+**`ModuleNotFoundError: No module named 'tkinter'`**
+Only affects the app window, not the command line. On Windows, reinstall Python with the "tcl/tk and IDLE" option ticked; on Linux, install your distribution's `python3-tk` package.
 
 **`Requested format is not available`**
 Usually means the format selector was too strict for the source (e.g. Facebook Reels report metadata differently than YouTube, or are portrait rather than landscape). Run `python -m yt_dlp --list-formats "<url>"` to see what's actually available. The current selector (`bestvideo+bestaudio/best`) is intentionally loose — all spec enforcement happens later via ffmpeg — so this shouldn't recur, but if it does, that command is the first diagnostic step.
@@ -125,8 +158,8 @@ New-ItemProperty -Path "HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem" -Name
 
 **`This video is not available` (YouTube)**
 First, confirm the video actually plays in a normal browser — if it's deleted, private, or region-locked, no configuration will fix that. If it does play fine:
-1. Make sure Deno is installed and on PATH (see above).
-2. Make sure `remote_components: ["ejs:github"]` is set in `ydl_opts` (already included in this script) — this allows yt-dlp to fetch the challenge-solving script it needs.
+1. Make sure Deno is installed (`python main.py --setup`).
+2. Make sure `remote_components: ["ejs:github"]` is set in `ydl_opts` (already included) — this allows yt-dlp to fetch the challenge-solving script it needs.
 3. Update yt-dlp, since YouTube's anti-bot measures change frequently:
    ```powershell
    python -m pip install -U yt-dlp
@@ -144,4 +177,4 @@ python -m pip install -U yt-dlp
 
 - Only use this for content you have the rights to download (your own uploads, licensed content, etc.). Downloading copyrighted material without rights may violate the platform's Terms of Service.
 - The `-maxrate`/`-bufsize` approach caps bitrate but allows some variability. For a hard, consistent bitrate target, a two-pass ffmpeg encode is more precise — not currently implemented here.
-- Facebook often serves video in VP9 rather than H.264; the ffmpeg re-encode step converts this regardless, so the final `_spec.mp4` output is always H.264.
+- Facebook often serves video in VP9 rather than H.264; the ffmpeg re-encode step converts this regardless, so the final output is always H.264.

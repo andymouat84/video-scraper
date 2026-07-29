@@ -1,0 +1,2 @@
+# Only needed to build the standalone app -- not to run the script.
+pyinstaller>=6.6
