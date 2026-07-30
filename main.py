@@ -1,137 +1,35 @@
-import yt_dlp
-import subprocess
-import os
+"""
+VideoScraper entry point.
+
+Double-clicking the app (or running this with no arguments) opens the
+desktop window. Passing any argument runs the command-line version instead,
+so `python main.py "<url>"` still works exactly as it always did.
+"""
+
+from __future__ import annotations
+
+import io
 import sys
-import argparse
-
-MAX_WIDTH = 1920
-MAX_HEIGHT = 1080
-MAX_FPS = 30
-MAX_BITRATE_BPS = 10_000_000  # 10 Mbps
 
 
-def download_video(url: str, output_dir: str = "downloads") -> str:
-    """
-    Download the best available video+audio and mux to mp4.
-    Resolution/fps/bitrate/codec enforcement happens later via ffmpeg
-    (enforce_spec), not here — this avoids format-selector failures on
-    sites like Facebook where height/fps/ext metadata is inconsistent
-    or where videos are portrait-oriented (e.g. Reels).
-    """
-    os.makedirs(output_dir, exist_ok=True)
+def main() -> None:
+    # The packaged Windows app is windowed, so it has no console and these
+    # are None. Plenty of library code assumes they're writable.
+    if sys.stdout is None:
+        sys.stdout = io.StringIO()
+    if sys.stderr is None:
+        sys.stderr = io.StringIO()
 
-    ydl_opts = { # type: ignore
-        "format": "bestvideo+bestaudio/best",
-        "merge_output_format": "mp4",
-        "outtmpl": os.path.join(output_dir, "%(title).100B [%(id)s].%(ext)s"),
-        "noplaylist": True,
-        "remote_components": ["ejs:github"],
-    }
+    # Imported here rather than at the top of the file so a command-line run
+    # never has to load Tkinter, and the window never has to load argparse.
+    if len(sys.argv) > 1:
+        from videoscraper.cli import main as run_cli  # noqa: PLC0415 -- see above
 
-    with yt_dlp.YoutubeDL(ydl_opts) as ydl: # type: ignore
-        info = ydl.extract_info(url, download=True)
-        filepath = ydl.prepare_filename(info)
-        base, _ = os.path.splitext(filepath)
-        mp4_path = base + ".mp4"
-        return mp4_path if os.path.exists(mp4_path) else filepath
+        run_cli()
+    else:
+        from videoscraper.gui import main as run_gui  # noqa: PLC0415 -- see above
 
-
-def enforce_spec(input_path: str, output_path: str) -> None:
-    """
-    Re-encode to guarantee H.264, <=1920x1080 (preserving orientation/aspect
-    ratio -- portrait sources stay portrait, just scaled down), <=30fps,
-    <=10Mbps, regardless of what the source actually was.
-    """
-    cmd = [
-        "ffmpeg", "-y",
-        "-i", input_path,
-        "-vf",
-        f"scale='min({MAX_WIDTH},iw)':'min({MAX_HEIGHT},ih)':force_original_aspect_ratio=decrease",
-        "-r", str(MAX_FPS),
-        "-c:v", "libx264",
-        "-b:v", f"{MAX_BITRATE_BPS}",
-        "-maxrate", f"{MAX_BITRATE_BPS}",
-        "-bufsize", f"{MAX_BITRATE_BPS * 2}",
-        "-c:a", "aac",
-        "-b:a", "192k",
-        output_path,
-    ]
-    subprocess.run(cmd, check=True)
-
-
-def read_url_file(path: str) -> list: # type: ignore
-    """
-    Read URLs from a text file, one per line. Blank lines and lines
-    starting with '#' are ignored so lists can be commented.
-    """
-    with open(path, "r", encoding="utf-8") as f:
-        lines = [line.strip() for line in f]
-    return [line for line in lines if line and not line.startswith("#")] # type: ignore
-
-
-def process_url(url: str) -> str:
-    """
-    Download a single URL and re-encode it to spec, then delete the raw
-    download so only the spec-compliant file is kept. Returns the path to
-    the final file.
-    """
-    raw_path = download_video(url)
-    print(f"Downloaded: {raw_path}")
-
-    base, _ = os.path.splitext(raw_path)
-    final_path = base + "_spec.mp4"
-    enforce_spec(raw_path, final_path)
-
-    os.remove(raw_path)
-    print(f"Spec-compliant output: {final_path}")
-    return final_path
-
-
-def main():
-    parser = argparse.ArgumentParser(
-        description="Download videos and re-encode them to a consistent spec."
-    )
-    parser.add_argument(
-        "urls",
-        nargs="*",
-        help="One or more video URLs (always quote them -- '&' breaks unquoted URLs).",
-    )
-    parser.add_argument(
-        "-f", "--file",
-        help="Path to a text file containing one URL per line "
-             "(blank lines and lines starting with '#' are ignored).",
-    )
-    args = parser.parse_args()
-
-    urls = list(args.urls)
-    if args.file:
-        try:
-            urls = read_url_file(args.file) + urls # type: ignore
-        except OSError as e:
-            print(f"Could not read URL file: {e}")
-            sys.exit(1)
-
-    if not urls:
-        parser.print_help()
-        sys.exit(1)
-
-    failures = []
-    for i, url in enumerate(urls, 1): # type: ignore
-        print(f"\n=== [{i}/{len(urls)}] {url} ===") # type: ignore
-        try:
-            process_url(url)
-        except Exception as e:
-            # One bad URL shouldn't abandon the rest of the list.
-            print(f"FAILED: {url}\n  {e}")
-            failures.append(url) # type: ignore
-
-    done = len(urls) - len(failures) # type: ignore
-    print(f"\nFinished: {done}/{len(urls)} succeeded.") # type: ignore
-    if failures:
-        print("Failed URLs:")
-        for url in failures: # type: ignore
-            print(f"  {url}")
-        sys.exit(1)
+        run_gui()
 
 
 if __name__ == "__main__":

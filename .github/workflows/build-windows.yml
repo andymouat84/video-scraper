@@ -1,0 +1,51 @@
+name: Build Windows app
+
+# Builds VideoScraper.exe on a Windows runner, so you don't need a Windows
+# machine set up for it. Run it by hand from the Actions tab, or push a
+# version tag (v1.0.0) to attach the app to a GitHub release.
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt -r requirements-dev.txt
+
+      - name: Build
+        run: pyinstaller --noconfirm --clean packaging/videoscraper.spec
+
+      - name: Check the bundle is intact
+        # Signals through the exit code, since a windowed exe has no console.
+        # Catches yt-dlp's dynamically-loaded extractors going missing, which
+        # builds cleanly but then fails on every URL.
+        run: |
+          .\dist\VideoScraper.exe --selftest
+          if ($LASTEXITCODE -ne 0) { throw "Self-test failed with code $LASTEXITCODE" }
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: VideoScraper-windows
+          path: dist/VideoScraper.exe
+
+      - name: Attach to release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v3
+        with:
+          files: dist/VideoScraper.exe

@@ -1,0 +1,5 @@
+# Needed to build the standalone app and to run the checks -- not to run the
+# script. Configuration for both checkers lives in pyproject.toml.
+pyinstaller>=6.6
+ruff>=0.14,<0.15
+mypy>=1.18,<2
