@@ -1,0 +1,88 @@
+# Tool configuration only. VideoScraper is run from source or as a packaged
+# executable, so there is nothing here to build or install -- see
+# requirements.txt / requirements-dev.txt for dependencies.
+#
+#   ruff check .        lint
+#   ruff check --fix .  lint and fix what can be fixed automatically
+#   mypy                type-check (settings below, no arguments needed)
+#
+# Both run in CI on every push (.github/workflows/checks.yml).
+
+[tool.ruff]
+line-length = 100
+# yt-dlp itself requires Python 3.10+ as of its 2025.10.22 release, so there is
+# nothing to gain from supporting anything older.
+target-version = "py310"
+
+[tool.ruff.lint]
+select = [
+    "F",      # pyflakes
+    "E", "W", # pycodestyle
+    "I",      # import sorting
+    "N",      # pep8 naming
+    "UP",     # pyupgrade -- flags syntax deprecated by newer Pythons
+    "ANN",    # every function annotated
+    "S",      # bandit security checks
+    "B",      # bugbear
+    "A",      # shadowed builtins
+    "C4",     # comprehensions
+    "DTZ",    # naive datetimes
+    "T10",    # stray debugger calls
+    "T20",    # stray print()/pprint()
+    "EXE",    # shebang/executable-bit mismatches
+    "LOG", "G",  # logging misuse
+    "PIE",    # misc. lints
+    "Q",      # quote style
+    "RSE",    # raise statement style
+    "RET",    # return statement style
+    "SLF",    # private member access
+    "SIM",    # simplifications
+    "TID",    # tidy imports
+    "ARG",    # unused arguments
+    "PL",     # pylint
+    "TRY",    # exception handling
+    "FLY",    # static string joins
+    "PERF",   # obvious performance mistakes
+    "RUF",    # ruff's own rules (incl. RUF100: unused noqa)
+]
+ignore = [
+    # The pipeline's callback arguments (on_log/on_progress/on_item/cancel/quiet)
+    # are a deliberate part of the API described in CLAUDE.md, not accidental sprawl.
+    "PLR0913",
+    # Messages are written for non-technical users at the raise site, rather than
+    # being baked into a wall of exception subclasses.
+    "TRY003",
+    # `except CancelledError: raise` is not useless: it stops the broader
+    # `except Exception` below it from turning a cancellation into a failed URL.
+    "TRY203",
+]
+
+[tool.ruff.lint.per-file-ignores]
+# Printing is the command line's entire job; core.py and gui.py must not print.
+"videoscraper/cli.py" = ["T201"]
+# ffmpeg is resolved through PATH on purpose (tools.py puts our copy first), and
+# the download URLs are fixed https constants at the top of tools.py.
+"videoscraper/core.py" = ["S603", "S607"]
+"videoscraper/tools.py" = ["S310", "S603", "S607"]
+
+[tool.ruff.lint.flake8-tidy-imports]
+ban-relative-imports = "parents"
+
+[tool.mypy]
+python_version = "3.10"
+files = ["main.py", "videoscraper"]
+strict = true
+enable_error_code = [
+    "ignore-without-code",
+    "redundant-expr",
+    "truthy-bool",
+    "possibly-undefined",
+]
+# Deliberately left off: the os.name/sys.platform branches in tools.py look
+# unreachable to a type checker pinned to one platform, and they are not.
+warn_unreachable = false
+
+[[tool.mypy.overrides]]
+# yt-dlp ships no type information, so anything it hands back is Any.
+module = ["yt_dlp.*"]
+ignore_missing_imports = true

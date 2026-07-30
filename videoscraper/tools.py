@@ -10,6 +10,10 @@ Nothing here needs admin rights: everything lands under the user's own
 AppData folder.
 """
 
+from __future__ import annotations
+
+import contextlib
+import json
 import os
 import shutil
 import subprocess
@@ -18,14 +22,19 @@ import tarfile
 import threading
 import urllib.request
 import zipfile
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, Dict, List, Optional, Tuple
+from typing import Any
 
 APP_NAME = "VideoScraper"
 
 LogFn = Callable[[str], None]
-ProgressFn = Callable[[Optional[float], str], None]
+ProgressFn = Callable[[float | None, str], None]
+
+_CHUNK_BYTES = 256 * 1024
+_TIMEOUT_SECONDS = 60
+_CREATE_NO_WINDOW = 0x08000000
 
 
 class SetupError(Exception):
@@ -39,7 +48,7 @@ class ToolSpec:
     name: str          # the command we ultimately want on PATH
     label: str         # what to call it when talking to the user
     url: str
-    binaries: Tuple[str, ...]
+    binaries: tuple[str, ...]
     why: str           # shown if it can't be installed, so the user knows what broke
 
 
@@ -47,6 +56,7 @@ class ToolSpec:
 # challenges that yt-dlp solves with it (see remote_components in core.py).
 _FFMPEG_WHY = "converting videos to the required format"
 _DENO_WHY = "letting YouTube downloads work"
+_DENO_RELEASE = "https://github.com/denoland/deno/releases/latest/download"
 
 _WINDOWS_TOOLS = (
     ToolSpec(
@@ -60,7 +70,7 @@ _WINDOWS_TOOLS = (
     ToolSpec(
         name="deno",
         label="the YouTube helper (Deno)",
-        url="https://github.com/denoland/deno/releases/latest/download/deno-x86_64-pc-windows-msvc.zip",
+        url=f"{_DENO_RELEASE}/deno-x86_64-pc-windows-msvc.zip",
         binaries=("deno.exe",),
         why=_DENO_WHY,
     ),
@@ -77,14 +87,14 @@ _LINUX_TOOLS = (
     ToolSpec(
         name="deno",
         label="the YouTube helper (Deno)",
-        url="https://github.com/denoland/deno/releases/latest/download/deno-x86_64-unknown-linux-gnu.zip",
+        url=f"{_DENO_RELEASE}/deno-x86_64-unknown-linux-gnu.zip",
         binaries=("deno",),
         why=_DENO_WHY,
     ),
 )
 
 
-def required_tools() -> Tuple[ToolSpec, ...]:
+def required_tools() -> tuple[ToolSpec, ...]:
     if os.name == "nt":
         return _WINDOWS_TOOLS
     return _LINUX_TOOLS
@@ -103,13 +113,17 @@ def bin_dir() -> Path:
     return app_dir() / "bin"
 
 
+def settings_path() -> Path:
+    return app_dir() / "settings.json"
+
+
 def default_output_dir() -> Path:
     """Somewhere obvious for a non-technical user to find their videos."""
     videos = Path.home() / "Videos"
     return (videos if videos.is_dir() else Path.home()) / APP_NAME
 
 
-def find_tool(name: str) -> Optional[str]:
+def find_tool(name: str) -> str | None:
     """Our own copy first, then anything already installed on the system."""
     for candidate in (bin_dir() / name, bin_dir() / f"{name}.exe"):
         if candidate.is_file():
@@ -125,21 +139,34 @@ def add_bin_to_path() -> None:
         os.environ["PATH"] = entry + os.pathsep + path
 
 
-def missing_tools() -> List[ToolSpec]:
+def missing_tools() -> list[ToolSpec]:
     add_bin_to_path()
     return [spec for spec in required_tools() if find_tool(spec.name) is None]
 
 
-def _download(url: str, dest: Path, on_progress: Optional[ProgressFn],
-              label: str, cancel: Optional[threading.Event]) -> None:
-    with urllib.request.urlopen(url, timeout=60) as response:
+def _check_cancelled(cancel: threading.Event | None) -> None:
+    if cancel is None or not cancel.is_set():
+        return
+    # Imported here to keep this module independent of the pipeline.
+    from .core import CancelledError
+
+    raise CancelledError
+
+
+def _download(
+    url: str,
+    dest: Path,
+    on_progress: ProgressFn | None,
+    label: str,
+    cancel: threading.Event | None,
+) -> None:
+    with urllib.request.urlopen(url, timeout=_TIMEOUT_SECONDS) as response:
         total = int(response.headers.get("Content-Length") or 0)
         got = 0
-        with open(dest, "wb") as f:
+        with dest.open("wb") as f:
             while True:
-                if cancel is not None and cancel.is_set():
-                    raise _cancelled()
-                chunk = response.read(256 * 1024)
+                _check_cancelled(cancel)
+                chunk = response.read(_CHUNK_BYTES)
                 if not chunk:
                     break
                 f.write(chunk)
@@ -148,28 +175,21 @@ def _download(url: str, dest: Path, on_progress: Optional[ProgressFn],
                     on_progress(got / total if total else None, label)
 
 
-def _cancelled() -> Exception:
-    # Imported lazily to keep this module independent of the pipeline.
-    from .core import Cancelled
-
-    return Cancelled()
-
-
-def _extract(archive: Path, wanted: Tuple[str, ...], dest: Path) -> List[str]:
+def _extract(archive: Path, wanted: tuple[str, ...], dest: Path) -> list[str]:
     """
     Pull just the binaries we care about out of the archive, flattened into
     dest. These archives all nest their contents inside a versioned folder,
     and we don't want the other ~100 MB of extras.
     """
     dest.mkdir(parents=True, exist_ok=True)
-    found: List[str] = []
+    found: list[str] = []
 
     if archive.suffix == ".zip":
         with zipfile.ZipFile(archive) as zf:
             for member in zf.namelist():
                 name = os.path.basename(member)
                 if name in wanted:
-                    with zf.open(member) as src, open(dest / name, "wb") as out:
+                    with zf.open(member) as src, (dest / name).open("wb") as out:
                         shutil.copyfileobj(src, out)
                     found.append(name)
     else:
@@ -180,7 +200,7 @@ def _extract(archive: Path, wanted: Tuple[str, ...], dest: Path) -> List[str]:
                     src = tf.extractfile(member)
                     if src is None:
                         continue
-                    with src, open(dest / name, "wb") as out:
+                    with src, (dest / name).open("wb") as out:
                         shutil.copyfileobj(src, out)
                     found.append(name)
 
@@ -190,11 +210,16 @@ def _extract(archive: Path, wanted: Tuple[str, ...], dest: Path) -> List[str]:
     return found
 
 
-def install_tool(spec: ToolSpec, on_log: Optional[LogFn] = None,
-                 on_progress: Optional[ProgressFn] = None,
-                 cancel: Optional[threading.Event] = None) -> None:
+def install_tool(
+    spec: ToolSpec,
+    on_log: LogFn | None = None,
+    on_progress: ProgressFn | None = None,
+    cancel: threading.Event | None = None,
+) -> None:
     """Download and unpack one tool into bin_dir()."""
-    log = on_log or (lambda m: None)
+    from .core import CancelledError  # local import: see _check_cancelled
+
+    log: LogFn = on_log or (lambda _message: None)
     tmp_dir = app_dir() / "tmp"
     tmp_dir.mkdir(parents=True, exist_ok=True)
     archive = tmp_dir / os.path.basename(spec.url)
@@ -203,22 +228,29 @@ def install_tool(spec: ToolSpec, on_log: Optional[LogFn] = None,
     try:
         _download(spec.url, archive, on_progress, f"Getting {spec.label}", cancel)
         found = _extract(archive, spec.binaries, bin_dir())
-    except Exception as e:
+    except CancelledError:
+        # Pressing Stop during the one-time download isn't a setup failure.
+        raise
+    except Exception as error:
         raise SetupError(
             f"Couldn't set up {spec.label}, which is needed for {spec.why}.\n"
-            f"Check your internet connection and try again.\n\nDetails: {e}"
-        ) from e
+            f"Check your internet connection and try again.\n\nDetails: {error}"
+        ) from error
     finally:
         archive.unlink(missing_ok=True)
 
     if not found:
-        raise SetupError(f"Downloaded {spec.label}, but the file inside wasn't what we expected.")
+        raise SetupError(
+            f"Downloaded {spec.label}, but the file inside wasn't what we expected."
+        )
     log(f"Installed {spec.label}.")
 
 
-def ensure_tools(on_log: Optional[LogFn] = None,
-                 on_progress: Optional[ProgressFn] = None,
-                 cancel: Optional[threading.Event] = None) -> None:
+def ensure_tools(
+    on_log: LogFn | None = None,
+    on_progress: ProgressFn | None = None,
+    cancel: threading.Event | None = None,
+) -> None:
     """
     Make sure every required tool is available, downloading any that aren't.
     Safe to call on every run: it's a no-op once everything is in place.
@@ -242,13 +274,12 @@ def suppress_console_windows() -> None:
     if os.name != "nt" or not getattr(sys, "frozen", False):
         return
 
-    create_no_window = 0x08000000
-    original = subprocess.Popen.__init__
+    original_init = subprocess.Popen.__init__
 
-    def patched(self, *args, **kwargs):  # type: ignore[no-untyped-def]
-        kwargs.setdefault("creationflags", 0)
-        kwargs["creationflags"] |= create_no_window
-        return original(self, *args, **kwargs)
+    # Any is unavoidable: we're standing in front of every Popen call there is.
+    def patched(self: subprocess.Popen[Any], *args: Any, **kwargs: Any) -> None:  # noqa: ANN401
+        kwargs["creationflags"] = int(kwargs.get("creationflags") or 0) | _CREATE_NO_WINDOW
+        original_init(self, *args, **kwargs)
 
     subprocess.Popen.__init__ = patched  # type: ignore[method-assign]
 
@@ -256,30 +287,31 @@ def suppress_console_windows() -> None:
 def open_folder(path: str) -> None:
     """Show a folder in the system file manager."""
     if os.name == "nt":
-        os.startfile(path)  # type: ignore[attr-defined]
+        os.startfile(path)  # type: ignore[attr-defined]  # Windows-only API
     elif sys.platform == "darwin":
         subprocess.Popen(["open", path])
     else:
         subprocess.Popen(["xdg-open", path])
 
 
-def load_settings() -> Dict[str, str]:
-    import json
-
+def load_settings() -> dict[str, str]:
+    """The remembered output folder and friends; {} if there's nothing readable."""
     try:
-        with open(app_dir() / "settings.json", "r", encoding="utf-8") as f:
+        with settings_path().open(encoding="utf-8") as f:
             data = json.load(f)
-        return data if isinstance(data, dict) else {}
     except (OSError, ValueError):
         return {}
+    if not isinstance(data, dict):
+        return {}
+    return {str(key): str(value) for key, value in data.items()}
 
 
-def save_settings(settings: Dict[str, str]) -> None:
-    import json
-
-    try:
+def save_settings(settings: dict[str, str]) -> None:
+    """Merge `settings` into the stored file, leaving any other keys alone."""
+    merged = load_settings()
+    merged.update(settings)
+    # Losing the remembered folder isn't worth interrupting the user over.
+    with contextlib.suppress(OSError):
         app_dir().mkdir(parents=True, exist_ok=True)
-        with open(app_dir() / "settings.json", "w", encoding="utf-8") as f:
-            json.dump(settings, f, indent=2)
-    except OSError:
-        pass  # Losing the remembered folder isn't worth interrupting the user.
+        with settings_path().open("w", encoding="utf-8") as f:
+            json.dump(merged, f, indent=2)

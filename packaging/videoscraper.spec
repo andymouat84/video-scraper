@@ -31,7 +31,9 @@ a = Analysis(
     noarchive=False,
 )
 
-pyz = PYZ(a.pure, a.zipped_data)
+# PyInstaller 6 folded everything into a.pure; a.zipped_data is deprecated and
+# documented as always empty, so passing it here does nothing but earn a warning.
+pyz = PYZ(a.pure)
 
 exe = EXE(
     pyz,

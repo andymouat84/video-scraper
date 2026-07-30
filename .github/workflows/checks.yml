@@ -1,0 +1,30 @@
+name: Lint and type-check
+
+# Runs on every push and pull request, unlike the Windows build, which only
+# runs on demand or on a version tag. Both checkers are configured entirely in
+# pyproject.toml, so `ruff check .` and `mypy` here match what you get locally.
+on:
+  push:
+  pull_request:
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt -r requirements-dev.txt
+
+      - name: Ruff
+        run: ruff check --output-format=github .
+
+      - name: Mypy
+        run: mypy

@@ -6,18 +6,25 @@ never touches a widget directly, it posts messages onto a queue that the UI
 thread drains on a timer. That's the standard way to keep Tkinter happy.
 """
 
+from __future__ import annotations
+
+import contextlib
 import os
 import queue
 import threading
 import tkinter as tk
 from tkinter import filedialog, messagebox, scrolledtext, ttk
-from typing import List, Optional
+from typing import Any
 
 from . import __version__, tools
-from .core import Cancelled, parse_urls, process_batch, read_url_file
+from .core import CancelledError, parse_urls, process_batch, read_url_file
 
 WINDOW_TITLE = "VideoScraper"
 PAD = 10
+_DRAIN_MS = 100
+# yt-dlp reports progress for every chunk it reads, far more often than a person
+# can see. Anything smaller than this isn't worth waking the UI thread for.
+_PROGRESS_STEP = 0.005
 
 
 class App(tk.Tk):
@@ -26,8 +33,8 @@ class App(tk.Tk):
         self.title(WINDOW_TITLE)
         self.minsize(560, 620)
 
-        self._queue: "queue.Queue[tuple]" = queue.Queue()
-        self._worker: Optional[threading.Thread] = None
+        self._queue: queue.Queue[tuple[Any, ...]] = queue.Queue()
+        self._worker: threading.Thread | None = None
         self._cancel = threading.Event()
 
         settings = tools.load_settings()
@@ -38,7 +45,7 @@ class App(tk.Tk):
 
         self._build()
         self.protocol("WM_DELETE_WINDOW", self._on_close)
-        self.after(100, self._drain)
+        self.after(_DRAIN_MS, self._drain)
 
     # ---------------------------------------------------------------- layout
 
@@ -87,7 +94,9 @@ class App(tk.Tk):
             row=6, column=0, sticky="w", padx=PAD, pady=(4, 0)
         )
 
-        self._log = scrolledtext.ScrolledText(self, height=10, state="disabled", wrap="word")
+        self._log = scrolledtext.ScrolledText(
+            self, height=10, state="disabled", wrap="word"
+        )
         self._log.grid(row=7, column=0, sticky="nsew", padx=PAD, pady=(6, PAD))
 
         self._say(f"{WINDOW_TITLE} {__version__} -- ready.")
@@ -113,8 +122,8 @@ class App(tk.Tk):
             return
         try:
             urls = read_url_file(path)
-        except OSError as e:
-            messagebox.showerror(WINDOW_TITLE, f"Couldn't read that file.\n\n{e}")
+        except OSError as error:
+            messagebox.showerror(WINDOW_TITLE, f"Couldn't read that file.\n\n{error}")
             return
         if not urls:
             messagebox.showwarning(WINDOW_TITLE, "That file didn't contain any links.")
@@ -128,8 +137,8 @@ class App(tk.Tk):
         try:
             os.makedirs(target, exist_ok=True)
             tools.open_folder(target)
-        except OSError as e:
-            messagebox.showerror(WINDOW_TITLE, f"Couldn't open that folder.\n\n{e}")
+        except OSError as error:
+            messagebox.showerror(WINDOW_TITLE, f"Couldn't open that folder.\n\n{error}")
 
     def _existing_output_dir(self) -> str:
         """Walk up to the nearest folder that exists, for dialogs to start in."""
@@ -168,9 +177,10 @@ class App(tk.Tk):
         output_dir = self._output_dir.get().strip() or str(tools.default_output_dir())
         try:
             os.makedirs(output_dir, exist_ok=True)
-        except OSError as e:
+        except OSError as error:
             messagebox.showerror(
-                WINDOW_TITLE, f"Can't save to that folder.\n\n{e}\n\nPick another one."
+                WINDOW_TITLE,
+                f"Can't save to that folder.\n\n{error}\n\nPick another one.",
             )
             return
         tools.save_settings({"output_dir": output_dir})
@@ -178,7 +188,9 @@ class App(tk.Tk):
         self._cancel.clear()
         self._download_btn.configure(state="disabled")
         self._cancel_btn.configure(state="normal")
-        self._bar.configure(value=0)
+        # A previous run may have left the bar animating in indeterminate mode.
+        self._bar.stop()
+        self._bar.configure(mode="determinate", value=0)
         self._say(f"\nStarting {len(urls)} video(s).")
 
         self._worker = threading.Thread(
@@ -186,22 +198,24 @@ class App(tk.Tk):
         )
         self._worker.start()
 
-    def _run(self, urls: List[str], output_dir: str) -> None:
+    def _run(self, urls: list[str], output_dir: str) -> None:
         """Runs on the worker thread. Talks to the UI only through the queue."""
         post = self._queue.put
-        log = lambda m: post(("log", m))  # noqa: E731
 
-        # yt-dlp reports progress for every chunk it reads, which is far more
-        # often than a person can see. Forward only meaningful changes, so the
-        # queue doesn't fill up faster than the UI thread drains it.
-        last = {"fraction": -1.0, "label": ""}
+        def log(message: str) -> None:
+            post(("log", message))
 
-        def progress(fraction: Optional[float], label: str) -> None:
-            # -1.0 stands for "size unknown", so repeats of that collapse too.
+        # Forward only meaningful changes, so the queue doesn't fill up faster
+        # than the UI thread drains it.
+        last_fraction = -1.0  # stands for "size unknown", so repeats collapse too
+        last_label = ""
+
+        def progress(fraction: float | None, label: str) -> None:
+            nonlocal last_fraction, last_label
             current = -1.0 if fraction is None else fraction
-            if abs(current - last["fraction"]) >= 0.005 or label != last["label"]:
-                last["fraction"] = current
-                last["label"] = label
+            if abs(current - last_fraction) >= _PROGRESS_STEP or label != last_label:
+                last_fraction = current
+                last_label = label
                 post(("progress", fraction, label))
 
         try:
@@ -211,49 +225,36 @@ class App(tk.Tk):
                 output_dir,
                 on_log=log,
                 on_progress=progress,
-                on_item=lambda i, total, url: post(("item", i, total, url)),
+                on_item=lambda index, total, url: post(("item", index, total, url)),
                 cancel=self._cancel,
                 quiet=True,
             )
             post(("done", saved, failed, output_dir))
-        except Cancelled:
+        except CancelledError:
             post(("cancelled",))
-        except tools.SetupError as e:
-            post(("fatal", str(e)))
-        except Exception as e:
-            post(("fatal", f"Something went wrong.\n\n{e}"))
+        except tools.SetupError as error:
+            post(("fatal", str(error)))
+        except Exception as error:
+            post(("fatal", f"Something went wrong.\n\n{error}"))
 
     # -------------------------------------------------------- queue draining
 
     def _drain(self) -> None:
-        try:
+        with contextlib.suppress(queue.Empty):
             while True:
                 self._handle(self._queue.get_nowait())
-        except queue.Empty:
-            pass
-        self.after(100, self._drain)
+        self.after(_DRAIN_MS, self._drain)
 
-    def _handle(self, message: tuple) -> None:
+    def _handle(self, message: tuple[Any, ...]) -> None:
         kind = message[0]
 
         if kind == "log":
             self._say(message[1])
         elif kind == "progress":
-            fraction, label = message[1], message[2]
-            if fraction is None:
-                # Size unknown -- show motion rather than a stuck bar. Only
-                # kick it off once, or the animation restarts on every update.
-                if self._bar.cget("mode") != "indeterminate":
-                    self._bar.configure(mode="indeterminate")
-                    self._bar.start(15)
-            else:
-                self._bar.stop()
-                self._bar.configure(mode="determinate", value=int(fraction * 1000))
-            self._status.set(f"{label}... {int(fraction * 100)}%" if fraction is not None
-                             else f"{label}...")
+            self._show_progress(message[1], message[2])
         elif kind == "item":
-            i, total, url = message[1], message[2], message[3]
-            self._say(f"\n[{i} of {total}] {url}")
+            index, total, url = message[1], message[2], message[3]
+            self._say(f"\n[{index} of {total}] {url}")
         elif kind == "cancelled":
             self._finish("Stopped.")
             self._say("Stopped.")
@@ -265,9 +266,25 @@ class App(tk.Tk):
             saved, failed, output_dir = message[1], message[2], message[3]
             self._bar.stop()
             self._bar.configure(mode="determinate", value=1000)
-            self._finish(f"Finished: {len(saved)} saved, {len(failed)} failed."
-                         if failed else f"Finished: {len(saved)} saved.")
+            self._finish(
+                f"Finished: {len(saved)} saved, {len(failed)} failed."
+                if failed
+                else f"Finished: {len(saved)} saved."
+            )
             self._report(saved, failed, output_dir)
+
+    def _show_progress(self, fraction: float | None, label: str) -> None:
+        if fraction is None:
+            # Size unknown -- show motion rather than a stuck bar. Only kick it
+            # off once, or the animation restarts on every update.
+            if self._bar.cget("mode") != "indeterminate":
+                self._bar.configure(mode="indeterminate")
+                self._bar.start(15)
+            self._status.set(f"{label}...")
+        else:
+            self._bar.stop()
+            self._bar.configure(mode="determinate", value=int(fraction * 1000))
+            self._status.set(f"{label}... {int(fraction * 100)}%")
 
     def _finish(self, status: str) -> None:
         self._bar.stop()
@@ -275,7 +292,7 @@ class App(tk.Tk):
         self._download_btn.configure(state="normal")
         self._cancel_btn.configure(state="disabled")
 
-    def _report(self, saved: List[str], failed: List[str], output_dir: str) -> None:
+    def _report(self, saved: list[str], failed: list[str], output_dir: str) -> None:
         if failed:
             self._say("\nThese links didn't work:")
             for url in failed:
@@ -286,12 +303,11 @@ class App(tk.Tk):
                 f"{len(failed)} link(s) didn't work -- see the list at the bottom "
                 f"of the window for details.",
             )
-        elif saved:
-            if messagebox.askyesno(
-                WINDOW_TITLE,
-                f"Saved {len(saved)} video(s).\n\nOpen the folder now?",
-            ):
-                self._open_output()
+        elif saved and messagebox.askyesno(
+            WINDOW_TITLE,
+            f"Saved {len(saved)} video(s).\n\nOpen the folder now?",
+        ):
+            self._open_output()
 
     def _say(self, message: str) -> None:
         self._log.configure(state="normal")

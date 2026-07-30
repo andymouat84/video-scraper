@@ -82,14 +82,16 @@ One file per video: `<name>_spec.mp4`, re-encoded to the target spec. The raw do
 
 | Tool | Purpose | Install |
 |---|---|---|
-| Python 3.9+ | Runs the script | Already installed if you're reading this |
-| `yt-dlp` | Downloads video/audio | `pip install -r requirements.txt` |
-| `ffmpeg` | Re-encodes to spec | `python main.py --setup`, or `winget install ffmpeg` |
+| Python 3.10+ | Runs the script | Already installed if you're reading this |
+| `yt-dlp` 2025.11.12+ | Downloads video/audio | `pip install -r requirements.txt` |
+| `ffmpeg` (with `ffprobe`) | Re-encodes to spec; `ffprobe` reads the source frame rate | `python main.py --setup`, or `winget install ffmpeg` |
 | Deno | Solves YouTube's JS challenges | `python main.py --setup`, or `winget install DenoLand.Deno` |
 
 `--setup` puts both tools in the app's own folder (`%LOCALAPPDATA%\VideoScraper\bin`) and needs no admin rights. If you install them system-wide with `winget` instead, open a new terminal window afterward — PATH changes don't apply to already-open ones.
 
 Deno is required because YouTube increasingly gates format extraction behind JavaScript challenges. Without it, some or all formats may fail to resolve.
+
+Python 3.10 is the floor because yt-dlp dropped Python 3.9 in its 2025.10.22 release, and yt-dlp 2025.11.12 is the floor because that is the first release with the `remote_components` option this project passes for those challenges — an older yt-dlp accepts the option without complaint and then fails to resolve YouTube formats.
 
 ---
 
@@ -106,6 +108,18 @@ cd packaging
 ```
 
 ffmpeg and Deno are deliberately *not* bundled — they'd add roughly 150 MB to the file. The app fetches them on first run instead.
+
+### Checks
+
+Linting and type-checking run on every push ([workflow](.github/workflows/checks.yml)), and locally with:
+
+```powershell
+python -m pip install -r requirements.txt -r requirements-dev.txt
+ruff check .        # add --fix to apply the automatic fixes
+mypy                # strict mode; paths come from pyproject.toml
+```
+
+Both are configured in `pyproject.toml`. There are no tests.
 
 ### Keeping it working
 
@@ -129,7 +143,10 @@ MAX_WIDTH = 1920
 MAX_HEIGHT = 1080
 MAX_FPS = 30
 MAX_BITRATE_BPS = 10_000_000  # 10 Mbps
+QUALITY_CRF = 20              # lower is better quality and a bigger file
 ```
+
+These are all ceilings. A 720p 24fps clip stays 720p and 24fps; only sources that exceed a limit are brought down to it. `QUALITY_CRF` is what actually decides the bitrate of any given video — 18 is visually lossless, 23 is x264's default — while `MAX_BITRATE_BPS` only clips the peaks.
 
 If a video requires you to be logged in (private/unlisted content), export cookies from your browser (e.g. via the "Get cookies.txt" extension) and add this to `ydl_opts` in `videoscraper/core.py`:
 ```python
@@ -176,5 +193,6 @@ python -m pip install -U yt-dlp
 ## Notes
 
 - Only use this for content you have the rights to download (your own uploads, licensed content, etc.). Downloading copyrighted material without rights may violate the platform's Terms of Service.
-- The `-maxrate`/`-bufsize` approach caps bitrate but allows some variability. For a hard, consistent bitrate target, a two-pass ffmpeg encode is more precise — not currently implemented here.
+- Bitrate is set with `-crf` constrained by `-maxrate`/`-bufsize`, so each video gets the bitrate it needs and 10 Mbps is a ceiling rather than a target — a short 360p clip comes out a few hundred KB, not 10 Mbps' worth. The ceiling allows some variability; for a hard, consistent bitrate target, a two-pass ffmpeg encode is more precise — not currently implemented here.
+- The frame rate is capped, not fixed: `ffprobe` reads the source rate first, and 30fps is only forced on sources faster than that. If `ffprobe` isn't available the cap is applied regardless, which is harmless — it just means a 24fps source comes out at 30fps.
 - Facebook often serves video in VP9 rather than H.264; the ffmpeg re-encode step converts this regardless, so the final output is always H.264.

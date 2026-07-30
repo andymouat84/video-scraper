@@ -1,11 +1,19 @@
 """Command-line interface. The desktop app lives in gui.py."""
 
+from __future__ import annotations
+
 import argparse
 import sys
-from typing import List
+from collections.abc import Sequence
 
 from . import tools
-from .core import Cancelled, process_batch, read_url_file
+from .core import CancelledError, process_batch, read_url_file
+
+# A working bundle has well over a thousand extractors; a broken one has a handful.
+_MIN_EXTRACTORS = 100
+
+_EXIT_FAILURE = 1
+_EXIT_INTERRUPTED = 130  # what a shell reports for Ctrl-C
 
 
 def _install_missing() -> None:
@@ -34,7 +42,7 @@ def _selftest() -> int:
     except Exception:
         return 2
 
-    if extractors < 100:
+    if extractors < _MIN_EXTRACTORS:
         return 3
 
     try:
@@ -44,7 +52,7 @@ def _selftest() -> int:
     return 0
 
 
-def main(argv: List[str] = None) -> None:
+def main(argv: Sequence[str] | None = None) -> None:
     parser = argparse.ArgumentParser(
         prog="main.py",
         description="Download videos and re-encode them to a consistent spec. "
@@ -85,35 +93,38 @@ def main(argv: List[str] = None) -> None:
     if args.file:
         try:
             urls = read_url_file(args.file) + urls
-        except OSError as e:
-            print(f"Could not read URL file: {e}")
-            sys.exit(1)
+        except OSError as error:
+            print(f"Could not read URL file: {error}")
+            sys.exit(_EXIT_FAILURE)
 
     if not urls:
         parser.print_help()
-        sys.exit(1)
+        sys.exit(_EXIT_FAILURE)
 
     missing = tools.missing_tools()
     if missing:
         names = ", ".join(spec.name for spec in missing)
         print(f"Missing required tools: {names}")
         print("Install them yourself (see the README), or run: python main.py --setup")
-        sys.exit(1)
+        sys.exit(_EXIT_FAILURE)
 
     try:
         saved, failed = process_batch(
             urls,
             args.output_dir,
             on_log=print,
-            on_item=lambda i, total, url: print(f"\n=== [{i}/{total}] {url} ==="),
+            on_item=lambda index, total, url: print(f"\n=== [{index}/{total}] {url} ==="),
         )
-    except Cancelled:
+    except CancelledError:
         print("\nStopped.")
-        sys.exit(1)
+        sys.exit(_EXIT_FAILURE)
+    except KeyboardInterrupt:
+        print("\nStopped.")
+        sys.exit(_EXIT_INTERRUPTED)
 
     print(f"\nFinished: {len(saved)}/{len(urls)} succeeded.")
     if failed:
         print("Failed URLs:")
         for url in failed:
             print(f"  {url}")
-        sys.exit(1)
+        sys.exit(_EXIT_FAILURE)

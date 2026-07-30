@@ -1,1 +1,4 @@
-yt-dlp>=2025.6.0
+# 2025.11.12 is the first release with the `remote_components` option that
+# core.py relies on for YouTube's JavaScript challenges. Older versions accept
+# the option silently and then fail to resolve formats.
+yt-dlp>=2025.11.12
