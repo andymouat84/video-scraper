@@ -148,7 +148,7 @@ def _check_cancelled(cancel: threading.Event | None) -> None:
     if cancel is None or not cancel.is_set():
         return
     # Imported here to keep this module independent of the pipeline.
-    from .core import CancelledError
+    from .core import CancelledError  # noqa: PLC0415
 
     raise CancelledError
 
@@ -217,7 +217,7 @@ def install_tool(
     cancel: threading.Event | None = None,
 ) -> None:
     """Download and unpack one tool into bin_dir()."""
-    from .core import CancelledError  # local import: see _check_cancelled
+    from .core import CancelledError  # noqa: PLC0415 -- see _check_cancelled
 
     log: LogFn = on_log or (lambda _message: None)
     tmp_dir = app_dir() / "tmp"
@@ -287,7 +287,8 @@ def suppress_console_windows() -> None:
 def open_folder(path: str) -> None:
     """Show a folder in the system file manager."""
     if os.name == "nt":
-        os.startfile(path)  # type: ignore[attr-defined]  # Windows-only API
+        # S606: os.startfile is the Windows way to hand a path to Explorer.
+        os.startfile(path)  # type: ignore[attr-defined]  # noqa: S606
     elif sys.platform == "darwin":
         subprocess.Popen(["open", path])
     else:

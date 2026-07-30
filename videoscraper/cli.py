@@ -36,7 +36,9 @@ def _selftest() -> int:
     following imports, and the app would build cleanly but fail on every URL.
     """
     try:
-        from yt_dlp.extractor import gen_extractor_classes
+        # Imported here on purpose: this is the bundled import under test, and
+        # a top-level version of it would run on every startup.
+        from yt_dlp.extractor import gen_extractor_classes  # noqa: PLC0415
 
         extractors = len(gen_extractor_classes())
     except Exception:
@@ -46,7 +48,7 @@ def _selftest() -> int:
         return 3
 
     try:
-        from .gui import App  # noqa: F401  -- import only; needs a display to run
+        from .gui import App  # noqa: F401, PLC0415  -- import only; needs a display
     except ImportError:
         return 4
     return 0

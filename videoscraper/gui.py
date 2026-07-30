@@ -133,7 +133,9 @@ class App(tk.Tk):
         self._say(f"Loaded {len(urls)} link(s) from {os.path.basename(path)}.")
 
     def _open_output(self) -> None:
-        target = self._existing_output_dir()
+        self._open_folder(self._existing_output_dir())
+
+    def _open_folder(self, target: str) -> None:
         try:
             os.makedirs(target, exist_ok=True)
             tools.open_folder(target)
@@ -307,7 +309,9 @@ class App(tk.Tk):
             WINDOW_TITLE,
             f"Saved {len(saved)} video(s).\n\nOpen the folder now?",
         ):
-            self._open_output()
+            # The folder the run actually wrote to, which isn't necessarily what
+            # the box says any more -- it's editable while a download runs.
+            self._open_folder(output_dir)
 
     def _say(self, message: str) -> None:
         self._log.configure(state="normal")

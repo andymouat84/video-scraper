@@ -23,11 +23,11 @@ def main() -> None:
     # Imported here rather than at the top of the file so a command-line run
     # never has to load Tkinter, and the window never has to load argparse.
     if len(sys.argv) > 1:
-        from videoscraper.cli import main as run_cli
+        from videoscraper.cli import main as run_cli  # noqa: PLC0415 -- see above
 
         run_cli()
     else:
-        from videoscraper.gui import main as run_gui
+        from videoscraper.gui import main as run_gui  # noqa: PLC0415 -- see above
 
         run_gui()
 
