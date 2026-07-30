@@ -186,22 +186,22 @@ def _extract(archive: Path, wanted: tuple[str, ...], dest: Path) -> list[str]:
 
     if archive.suffix == ".zip":
         with zipfile.ZipFile(archive) as zf:
-            for member in zf.namelist():
-                name = os.path.basename(member)
+            for entry_name in zf.namelist():
+                name = os.path.basename(entry_name)
                 if name in wanted:
-                    with zf.open(member) as src, (dest / name).open("wb") as out:
-                        shutil.copyfileobj(src, out)
+                    with zf.open(entry_name) as source, (dest / name).open("wb") as out:
+                        shutil.copyfileobj(source, out)
                     found.append(name)
     else:
         with tarfile.open(archive) as tf:
             for member in tf.getmembers():
                 name = os.path.basename(member.name)
                 if member.isfile() and name in wanted:
-                    src = tf.extractfile(member)
-                    if src is None:
+                    extracted = tf.extractfile(member)
+                    if extracted is None:  # directories and links have no content
                         continue
-                    with src, (dest / name).open("wb") as out:
-                        shutil.copyfileobj(src, out)
+                    with extracted, (dest / name).open("wb") as out:
+                        shutil.copyfileobj(extracted, out)
                     found.append(name)
 
     if os.name != "nt":
